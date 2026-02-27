@@ -1,0 +1,80 @@
+admin:
+  address:
+    socket_address:
+      address: 127.0.0.1
+      port_value: 9901
+
+node:
+  id: "envoy-host"
+  cluster: "envoy-cluster"
+
+static_resources:
+  listeners:
+  - name: listener_mtls
+    address:
+      socket_address:
+        address: 0.0.0.0
+        port_value: 10000 # Porta onde o Envoy escutará conexões mTLS externas
+    filter_chains:
+    - transport_socket:
+        name: envoy.transport_sockets.tls
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.DownstreamTlsContext
+          common_tls_context:
+            tls_certificate_sds_secret_configs:
+            - name: "spiffe://ufcg.edu.br/cvm/envoy" 
+              sds_config:
+                resource_api_version: V3
+                api_config_source:
+                  api_type: GRPC
+                  transport_api_version: V3
+                  grpc_services:
+                    envoy_grpc:
+                      cluster_name: spire_agent
+
+            validation_context_sds_secret_config:
+              name: "spiffe://ufcg.edu.br" 
+              sds_config:
+                resource_api_version: V3
+                api_config_source:
+                  api_type: GRPC
+                  transport_api_version: V3
+                  grpc_services:
+                    envoy_grpc:
+                      cluster_name: spire_agent
+
+            tls_params:
+              tls_minimum_protocol_version: TLSv1_2
+
+      filters:
+      - name: envoy.filters.network.tcp_proxy
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
+          stat_prefix: ingress_tcp
+          cluster: nested_app_cluster
+
+  clusters:
+  - name: spire_agent
+    connect_timeout: 0.25s
+    http2_protocol_options: {}
+    load_assignment:
+      cluster_name: spire_agent
+      endpoints:
+      - lb_endpoints:
+        - endpoint:
+            address:
+              pipe:
+                path: /tmp/spire/sockets/agent/public/api.sock
+
+  - name: nested_app_cluster
+    connect_timeout: 0.25s
+    type: STATIC
+    load_assignment:
+      cluster_name: nested_app_cluster
+      endpoints:
+      - lb_endpoints:
+        - endpoint:
+            address:
+              socket_address:
+                address: 127.0.0.1
+                port_value: 8881 
